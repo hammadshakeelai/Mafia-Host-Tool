@@ -1,0 +1,89 @@
+{
+  "entities": {
+    "Game": {
+      "title": "Game",
+      "description": "A Mafia game session.",
+      "type": "object",
+      "properties": {
+        "hostId": {
+          "type": "string",
+          "description": "The UID of the host."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"],
+          "description": "The current status of the game."
+        },
+        "createdAt": {
+          "type": "timestamp",
+          "description": "When the game was created."
+        },
+        "roles": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The roles available in the game."
+        },
+        "hostPlaying": {
+          "type": "boolean",
+          "description": "Whether the host is playing as a player."
+        }
+      },
+      "required": ["hostId", "status", "createdAt"]
+    },
+    "Player": {
+      "title": "Player",
+      "description": "A player in a Mafia game.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the player."
+        },
+        "isAlive": {
+          "type": "boolean",
+          "description": "Whether the player is alive."
+        },
+        "isPlaying": {
+          "type": "boolean",
+          "description": "Whether the player is actively playing (false for non-playing host)."
+        },
+        "joinedAt": {
+          "type": "timestamp",
+          "description": "When the player joined."
+        }
+      },
+      "required": ["name", "isAlive", "joinedAt"]
+    },
+    "PlayerRole": {
+      "title": "PlayerRole",
+      "description": "The secret role of a player.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "The assigned role."
+        },
+        "previousRoles": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Roles the player had in previous games."
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "games/{gameId}": {
+      "schema": { "$ref": "Game" },
+      "description": "The main game document."
+    },
+    "games/{gameId}/players/{playerId}": {
+      "schema": { "$ref": "Player" },
+      "description": "The public player information."
+    },
+    "games/{gameId}/roles/{playerId}": {
+      "schema": { "$ref": "PlayerRole" },
+      "description": "The secret role information, only readable by the player and the host."
+    }
+  }
+}
