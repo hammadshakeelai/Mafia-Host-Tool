@@ -1,0 +1,135 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: games
+    // Document ID: [gameId]
+    // Fields:
+    //   - hostId: string (required, immutable) - The UID of the host.
+    //   - status: string (required) - 'waiting', 'playing', 'finished'
+    //   - createdAt: timestamp (required, immutable) - When the game was created.
+    //   - roles: list (optional) - The roles available in the game.
+    //   - hostPlaying: boolean (optional) - Whether the host is playing.
+    //
+    // Collection: games/{gameId}/players
+    // Document ID: [playerId]
+    // Fields:
+    //   - name: string (required) - The name of the player.
+    //   - isAlive: boolean (required) - Whether the player is alive.
+    //   - isPlaying: boolean (optional) - Whether the player is actively playing.
+    //   - joinedAt: timestamp (required, immutable) - When the player joined.
+    //
+    // Collection: games/{gameId}/roles
+    // Document ID: [playerId]
+    // Fields:
+    //   - role: string (required) - The assigned role.
+    //   - previousRoles: list (optional) - Roles the player had in previous games.
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    function isGameHost(gameId) {
+      return isAuthenticated() && request.auth.uid == get(/databases/$(database)/documents/games/$(gameId)).data.hostId;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    
+    function isValidGame(data) {
+      return hasOnlyAllowedFields(['hostId', 'status', 'createdAt', 'roles', 'hostPlaying']) &&
+             hasRequiredFields(['hostId', 'status', 'createdAt']) &&
+             data.hostId is string && data.hostId.size() > 0 && data.hostId.size() < 100 &&
+             data.status in ['waiting', 'playing', 'finished'] &&
+             data.createdAt is timestamp &&
+             (!('roles' in data) || (data.roles is list && data.roles.size() <= 50)) &&
+             (!('hostPlaying' in data) || data.hostPlaying is bool);
+    }
+
+    function isValidPlayer(data) {
+      return hasOnlyAllowedFields(['name', 'isAlive', 'joinedAt', 'isPlaying']) &&
+             hasRequiredFields(['name', 'isAlive', 'joinedAt']) &&
+             data.name is string && data.name.size() > 0 && data.name.size() < 30 &&
+             data.isAlive is bool &&
+             data.joinedAt is timestamp &&
+             (!('isPlaying' in data) || data.isPlaying is bool);
+    }
+
+    function isValidPlayerRole(data) {
+      return hasOnlyAllowedFields(['role', 'previousRoles']) &&
+             hasRequiredFields(['role']) &&
+             data.role is string && data.role.size() > 0 && data.role.size() < 50 &&
+             (!('previousRoles' in data) || (data.previousRoles is list && data.previousRoles.size() <= 100));
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /games/{gameId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && 
+                    isValidGame(request.resource.data) && 
+                    request.resource.data.hostId == request.auth.uid;
+      allow update: if isAuthenticated() && 
+                    isValidGame(request.resource.data) && 
+                    resource.data.hostId == request.auth.uid &&
+                    areImmutableFieldsUnchanged(['hostId', 'createdAt']);
+      
+      match /players/{playerId} {
+        allow read: if isAuthenticated();
+        // Player can join
+        allow create: if isAuthenticated() && 
+                      isOwner(playerId) && 
+                      isValidPlayer(request.resource.data);
+        // Player can update their name, Host can update isAlive
+        allow update: if isAuthenticated() && 
+                      isValidPlayer(request.resource.data) && 
+                      areImmutableFieldsUnchanged(['joinedAt']) &&
+                      (
+                        (isOwner(playerId) && areImmutableFieldsUnchanged(['isAlive'])) || 
+                        (isGameHost(gameId) && areImmutableFieldsUnchanged(['name']))
+                      );
+      }
+
+      match /roles/{playerId} {
+        // Only player or host can read
+        allow read: if isAuthenticated() && (isOwner(playerId) || isGameHost(gameId));
+        // Only host can assign roles
+        allow create: if isAuthenticated() && 
+                      isGameHost(gameId) && 
+                      isValidPlayerRole(request.resource.data);
+        allow update: if isAuthenticated() && 
+                      isGameHost(gameId) && 
+                      isValidPlayerRole(request.resource.data);
+      }
+    }
+  }
+}
